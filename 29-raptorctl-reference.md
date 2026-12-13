@@ -392,6 +392,8 @@ this makes the whole day/night policy runtime-tunable; only the wiring
 | `probe_gain_pct` | 0-99 | Night: gain dip below this % of baseline lifts the LEDs for an ambient probe, 0 = off (default 90) |
 | `probe_holdoff_sec` | 1-86400 | Minimum spacing between failed probes (default 60) |
 | `probe_recheck_sec` | 0-86400 | Probe anyway after this long in night with no dip, 0 = off (default 0). Shortening it re-arms a running countdown |
+| `probe_blind_sec` | 0-86400 | Probe interval while the night baseline sits at the AE floor, 0 = never (default 300). Takes effect on the next poll |
+| `probe_reject_sec` | 0-86400 | How long a failed probe-day's reading binds later probes (default 7200). A kept reading binds no longer than the new value; 0 drops it on the next poll |
 | `night_threshold` | >= 0 | Gain-trigger: gain above this = night (default 40000) |
 | `day_threshold` | >= 0 | Gain-trigger: gain below this = day (default 25000) |
 | `adc_night` | 0-65535 | ADC below this = night (default 200); must stay below `adc_day` |
