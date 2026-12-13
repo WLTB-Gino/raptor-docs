@@ -894,3 +894,37 @@ HAL publishes no range for it rather than a guessed one.
   answers `RSS_ERR_NOTSUP`, and rvd starts and sets its knobs as before.
 - **v4l2 (`V4L2_OPENIMP`):** takes IMP's ops table, the caps above
   included.
+- **SigmaStar Infinity6C (`INFINITY6C`):** caps in MI's own units, below.
+
+### 6.4 Infinity6C
+
+Seven knobs publish caps; `sharpness`, `hue`, `sinter`,
+`highlight_depress`, `dpc_strength` and `backlight_comp` have no setter and
+answer `RSS_ERR_NOTSUP`
+([11-hal-internals.md](11-hal-internals.md#115-what-answers-rss_err_notsup)).
+
+| Knob | MI field | `min` | `max` | `neutral` | `has_auto` | `enabled` | `overridden` |
+|---|---|---:|---:|---:|:---:|:---:|:---:|
+| `brightness`, `contrast`, `saturation` | composed into the colour transform | 0 | 100 | 50 | Y | (1) | (2) |
+| `defog_strength` | Defog strength | 0 | 255 | 0 | Y | (3) | - |
+| `drc_strength` | WDR strength | 0 | 255 | 0 | Y | (3) | - |
+| `temper` | NR3D `TfStrY`, all sixteen gain entries | 0 | 127 | (4) | Y | (3) | - |
+| `ae_comp` | AE EV compensation, signed | -20 | 20 | (4) | - | Y | - |
+
+- **Units:** MI's own. A value read off a tuning or another MI tool means
+  the same picture here; nothing is rescaled to 0..255.
+- **Auto:** `RSS_ISP_AUTO` hands a module back to the tuning: the module's
+  auto mode, or for the three composed knobs the tuning's own colour
+  transform. `ae_comp` has no auto mode and refuses it with `RSS_ERR_INVAL`.
+- (1) **`enabled`** for the composed knobs: the tuning left a colour
+  transform to scale.
+- (2) **`overridden`**: a tuning that enables the ColorTransEX preset takes
+  the transform out of the path. While the preset is on, the three accept a
+  value and change nothing, and report `overridden`; the backend also says
+  so in the log at start.
+- (3) **`enabled`** is the module's live switch: setting a value switches
+  the module on, auto hands the tuning's switch back. Before the first frame
+  the tuning is not loaded, and `enabled` is assumed true.
+- (4) **`neutral`** is the tuning's own value, read once the tuning has
+  loaded; before that, and with no tuning file, 64 for `temper` (the
+  vendor's 1x) and 0 for `ae_comp`.

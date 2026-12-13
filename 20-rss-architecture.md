@@ -2003,8 +2003,9 @@ line for an optional daemon is safe even when the feature is off.
 
 **`/etc/default/raptor`** is sourced when it exists, and every assignment
 in it is exported to the daemons. It carries settings the daemons take as
-environment rather than config (for example `RSS_SCL_RING_DIV` for the
-Infinity6C HAL), and `RAPTOR_HOOK_TIMEOUT` below.
+environment rather than config (for example the Infinity6C HAL's
+`RSS_I6C_*` settings, [11-hal-internals.md](11-hal-internals.md#117-environment-variables)),
+and `RAPTOR_HOOK_TIMEOUT` below.
 
 **`/etc/raptor.d/`** holds hooks: executables run as `<hook> stop` before
 any daemon is stopped, and as `<hook> start` once the whole stack is up, in
