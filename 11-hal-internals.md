@@ -881,3 +881,116 @@ The HAL uses `#define` to normalize type names across SDK versions:
 ```
 
 This allows HAL code to consistently use the old-style capitalization while the preprocessor substitutes the correct type.
+
+---
+
+## 11. The SigmaStar Infinity6C Backend
+
+`PLATFORM=INFINITY6C` builds raptor-hal for the SigmaStar Infinity6C SoCs
+(SSC377, SSC378) over SigmaStar's MI 3.0 libraries. Nothing in sections 1
+to 10 applies to it: like the Novatek backend (`src/hal_novatek.c`), it is
+self-contained and never includes `hal_internal.h` or the Ingenic headers.
+
+### 11.1 Files
+
+```text
+raptor-hal/src/infinity6c/
+    i6c_internal.h     # the backend's own context and declarations
+    infinity6c_state.h # the per-context state the files share
+    i6c_mi.h, i6c_mi.c # one table of MI entry points per module, and the loader
+    hal_caps.c         # the backend's rss_hal_caps_t
+    hal_common.c       # rss_hal_create, init/deinit, the ops table, bind
+    hal_framesource.c  # SNR -> VIF -> ISP -> SCL; a channel is an SCL output port
+    hal_encoder.c      # VENC: H.264, H.265, JPEG
+    hal_isp.c          # tuning, knob caps, orientation, sensor rate, day/night
+    hal_osd.c          # OSD and covers over MI_RGN
+    hal_audio.c        # MI_AI capture (the audio archive only)
+```
+
+`hal_gpio.c` (plain sysfs) is the one shared source the backend builds.
+
+### 11.2 How it reaches MI
+
+The backend links no vendor library and includes no vendor header. Each MI
+module's libraries are opened with `dlopen(RTLD_LAZY | RTLD_GLOBAL)` and
+their entry points bound from one table per module (`i6c_mi.c`): a missing
+library is `RSS_ERR_NOENT`, a missing required symbol `RSS_ERR_NOTSUP` with
+the module and symbol logged, a missing optional one stays NULL. No MI
+library names another as a dependency, so the loader opens them in order:
+`libcam_os_wrapper.so` and `libmi_common.so` before `libmi_sys.so`,
+`libispalgo.so` and `libcus3a.so` before `libmi_isp.so`.
+
+### 11.3 The `sigmastar-mi-headers` submodule
+
+The MI 3.0 types come from `sigmastar-mi-headers`
+(`thingino/sigmastar-mi-headers`, MIT), a submodule at `SIGMASTAR_HEADERS`
+(default `sigmastar-mi-headers`), as the Ingenic SDK comes from
+`ingenic-headers` at `INGENIC_HEADERS`. It holds declarations only, one
+header per MI module, each type and field under the name MI's interface
+gives it, with a `_Static_assert` on every structure size and field offset.
+
+```sh
+git submodule update --init sigmastar-mi-headers
+make PLATFORM=INFINITY6C CROSS_COMPILE=arm-linux-gnueabihf-
+```
+
+The build first runs `make -C $(SIGMASTAR_HEADERS) abi-check` with the
+build's own compiler, so a submodule whose layout moved fails there, at the
+assertion that names the field, before any object is compiled. An Ingenic or
+Novatek build never reads the submodule.
+
+### 11.4 The datapath
+
+SNR -> VIF -> ISP -> SCL -> VENC. A framesource channel is an SCL output
+port; the main stream reaches its encoder through a ring, and a second H.26x
+stream is cascaded off the main's ring. rvd's FS -> OSD -> ENC chain is
+accepted and the OSD stage collapsed: text and images attach to each
+encoder's input, so a main and its sub carry their own regions, and covers
+attach to the scaler port, so one privacy mask covers every stream.
+
+### 11.5 What answers `RSS_ERR_NOTSUP`
+
+The ops table publishes only what the backend implements. Every other op is
+NULL, and `RSS_HAL_CALL` answers `RSS_ERR_NOTSUP`:
+
+| Area | Implemented | `RSS_ERR_NOTSUP` |
+|---|---|---|
+| System | `get_caps`, `sys_get_version`, `sys_get_timestamp`, `sys_rebase_timestamp`, `bind`, `unbind` | register access, CPU info, `sys_get_bind_by_dest` |
+| Framesource | create, set attributes, destroy, enable, disable | raw frame readback (`fs_get_frame`, `fs_release_frame`, `fs_snap_frame`), rotation, FIFO, delay, pool, undistort |
+| Encoder | create and destroy channel and group, register, start, stop, poll, get and release frame, IDR, fd, rate-control mode, bitrate, GOP, frame rate, query | GOP attributes (`has_gop_attr` is false), QP and rate-control extras, ROI, VUI, crop, JPEG quality, buffer sharing |
+| ISP | exposure and sensor attributes; brightness, contrast, saturation, DRC, temper, defog, ae_comp and their knob caps; anti-flicker; running mode; hflip, vflip; sensor rate | sharpness, hue, sinter, DPC, highlight depress, backlight compensation, white balance, max gains, AE and AWB attributes, gamma, CCM, the per-sensor `_n` ops |
+| OSD | pool size; create and destroy group; start, stop; create, destroy, register and unregister region; region attributes, data, `osd_show_region` | `osd_get_region_attr`, `osd_get_group_region_attr`, `osd_show`, `osd_set_region_attr_with_timestamp`, `osd_attach_to_group`; the ISP OSD ops |
+| Audio | MI_AI capture: init, read and release frame, volume, gain, mute | noise suppression, AGC, high-pass filter, echo cancellation, audio encoder and decoder, audio output, DMIC |
+| Other | GPIO and IR-cut over sysfs | IVS (detection), DMA memory (`mem_*`) |
+
+### 11.6 Capabilities
+
+`hal_caps.c`: H.265, rate-control modes that map capped and smart RC onto
+MI's AVBR, `has_set_bitrate`; defog, DRC, temper and ae_comp; one sensor;
+four encoder and four framesource channels (the scaler's four ports); 16 OSD
+regions in four groups; framesource, OSD and JPEG. No rotation, no
+`has_gop_attr`, no sinter, no colour-to-grey, no IVS. The knob caps are in
+[12-hal-caps.md](12-hal-caps.md#64-infinity6c).
+
+### 11.7 Environment variables
+
+The backend reads a few settings from the environment of the daemon that
+creates the HAL context. They are SigmaStar-only escape hatches, named
+`RSS_I6C_*`, because `raptor.conf` has no way yet to pass a backend setting
+down to the HAL; they move into `raptor.conf` once raptor's config key
+registry (gtxaspec/raptor#149) gives the HAL a way to receive them. Unset,
+each leaves the backend's default.
+
+| Variable | Meaning | Default | Valid values |
+|---|---|---|---|
+| `RSS_I6C_OSD_PIXFMT` | Narrows the OSD pixel-format probe to one format, for bring-up. The probe creates and destroys a 2x2 region in each format in turn, once per process, and keeps the first `MI_RGN_Create` accepts. | unset: `ARGB4444`, then `ARGB1555` | `ARGB4444`, `ARGB1555`. Any other value matches no format: OSD answers `RSS_ERR_NOTSUP`, and each region rvd creates probes again and logs an error naming the two. |
+
+### 11.8 Tests and CI
+
+`tests/test_*_i6c.c` include the real `src/infinity6c` sources with MI
+stubbed through the backend's function pointers, and run on the host under
+ASan and UBSan: `make -C tests test-i6c` (needs `sigmastar-mi-headers`, not
+`ingenic-headers`); `make -C tests test` runs them with the rest. The
+`Infinity6C` workflow builds `PLATFORM=INFINITY6C` with
+`arm-linux-gnueabihf-gcc` under `-Werror`, ABI check first, and runs
+`test-i6c` on every pull request and push to `main`.
